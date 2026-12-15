@@ -1,32 +1,15 @@
 {
   lib,
   fetchurl,
-  rustPlatform,
-  fetchFromGitHub,
-  versionCheckHook,
-  nix-update-script,
-
-  # nativeBuildInputs
-  installShellFiles,
-  pkg-config,
-  wrapGAppsHook4,
-
-  # buildInputs
-  bashNonInteractive,
-  glib-networking,
-  gtk4,
-  libadwaita,
-  libepoxy,
-  libsoup_3,
-  mpv,
-  webkitgtk_6_0,
-
-  # Wrapper
-  addDriverRunpath,
+  makeBinaryWrapper,
   nodejs,
+  runCommand,
+  stremio-linux-shell-unwrapped,
 }:
 
 let
+  unwrapped = stremio-linux-shell-unwrapped;
+
   # Version should match `package.metadata.server.version` in `Cargo.toml`
   server = fetchurl (finalAttrs: {
     pname = "stremio-server";
@@ -39,100 +22,35 @@ let
     };
   });
 in
-rustPlatform.buildRustPackage (finalAttrs: {
+runCommand "stremio-linux-shell-${unwrapped.version}" {
   pname = "stremio-linux-shell";
-  version = "1.3.1";
+  inherit (unwrapped) version;
 
+  strictDeps = true;
   __structuredAttrs = true;
 
-  src = fetchFromGitHub {
-    owner = "Stremio";
-    repo = "stremio-linux-shell";
-    tag = "v${finalAttrs.version}";
-    hash = "sha256-Yl1drUvBNkW8Wrqf222Mt+IX+ID56pxAmTOJLOEibXk=";
-  };
+  nativeBuildInputs = [ makeBinaryWrapper ];
 
-  cargoHash = "sha256-YeC1yrYQNnpIQt5iKX+Vr83BBY9Ff1TQ50AlchALqwY=";
+  preferLocalBuild = true;
 
-  patches = [
-    ./out-path.patch
-  ];
+  meta = unwrapped.meta // {
+    longDescription = ''
+      Client for Stremio on Linux based on libadwaita, webkitgtk, and mpv.
 
-  postPatch = ''
-    substituteInPlace .cargo/config.toml data/com.stremio.Stremio.service data/stremio.sh \
-      --subst-var out
-  '';
-
-  nativeBuildInputs = [
-    installShellFiles
-    pkg-config
-    wrapGAppsHook4
-  ];
-
-  buildInputs = [
-    bashNonInteractive
-    glib-networking
-    gtk4
-    libadwaita
-    libepoxy
-    libsoup_3
-    mpv
-    webkitgtk_6_0
-  ];
-
-  buildFeatures = [ "offline-build" ];
-
-  postInstall = ''
-    install -Dm644 data/icons/com.stremio.Stremio.svg $out/share/icons/hicolor/scalable/apps/com.stremio.Stremio.svg
-    install -Dm644 data/com.stremio.Stremio.desktop $out/share/applications/com.stremio.Stremio.desktop
-    install -Dm644 data/com.stremio.Stremio.metainfo.xml $out/share/metainfo/com.stremio.Stremio.metainfo.xml
-    install -Dm644 data/com.stremio.Stremio.service $out/share/dbus-1/services/com.stremio.Stremio.service
-    install -Dm755 data/stremio.sh $out/bin/stremio
-    install -Dm644 LICENSE $out/share/licenses/stremio/LICENSE
-
-    installManPage data/stremio.1
-
-    mkdir -p $out/libexec/stremio
-    mv $out/bin/stremio-linux-shell $out/libexec/stremio/stremio
-  '';
-
-  # Avoid also wrapping `$out/libexec/stremio/stremio`
-  dontWrapGApps = true;
-
-  # Node.js is required to run the server
-  # Add to `wrapGApp` arguments to avoid two layers of wrapping.
-  preFixup = ''
-    wrapGApp $out/bin/stremio \
-      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ addDriverRunpath.driverLink ]}" \
-      --prefix PATH : "${lib.makeBinPath [ nodejs ]}" \
-      --prefix ANV_DEBUG : "video-decode,video-encode" \
-      --prefix SERVER_PATH : "${server}"
-  '';
-
-  nativeInstallCheckInputs = [ versionCheckHook ];
-  versionCheckProgramArg = "--version";
-  doInstallCheck = true;
-
-  passthru = {
-    updateScript = nix-update-script {
-      extraArgs = [ "--version-regex=^v([0-9.]+)$" ];
-    };
-  };
-
-  meta = {
-    description = "Client for Stremio on Linux";
-    homepage = "https://www.stremio.com/";
-    downloadPage = "https://github.com/Stremio/stremio-linux-shell";
-    changelog = "https://github.com/Stremio/stremio-linux-shell/releases/tag/${finalAttrs.src.tag}";
+      This wrapped package provides the unfree `server.js` to the stremio binary.
+    '';
     license = lib.licenses.AND [
-      lib.licenses.gpl3Only
+      unwrapped.meta.license
       server.meta.license
     ];
-    maintainers = with lib.maintainers; [
-      thunze
-      fazzi
-    ];
-    platforms = lib.platforms.linux;
-    mainProgram = "stremio";
+    priority = (unwrapped.meta.priority or lib.meta.defaultPriority) - 1;
   };
-})
+}
+''
+  # Node.js is required to run the server
+  makeWrapper "${unwrapped}/bin/stremio" "$out/bin/stremio" \
+    --prefix PATH : "${lib.makeBinPath [ nodejs ]}" \
+    --prefix SERVER_PATH : "${server}"
+
+  ln -s "${unwrapped}/share" "$out/share"
+''
